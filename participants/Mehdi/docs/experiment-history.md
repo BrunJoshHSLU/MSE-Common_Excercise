@@ -272,3 +272,55 @@ Texas retained the existing controller at this stage. The 0.5 °C buffer missed 
 **Texas benchmark.** The home-specific 1.0 °C setting reduced the July median from 70.47 to 32.19 K·h (54.3%). CV-RMSE improved from 31.93% to 30.94%. Worst-five mean discomfort fell from 191.27 to 172.95 K·h; following the same five homes that had been worst under the previous policy gave 166.84 K·h. Of 25 homes, 22 improved. Hot home-hours fell from 2,289 to 1,543, cold home-hours from 1,074 to 1,070, and total exceedance from 18.08% to 14.05%. Monthly bias moved from −3.14% to −3.10%. Use this as the Texas benchmark policy. The median shifted from building 471221 to building 21356.
 
 **Verification and limitations.** Independently re-scored the 48 weekly/pooled validation reports and four monthly trajectories. Checked identical loads and temperatures for the incumbent against its previous replay, official comfort bands, the full 25-home rankings, hot/cold home-hours on the monthly runs, tracking and worst-five discomfort. The final choices are based on two previously inspected benchmark months. An independent seasonal evaluation would test transferability.
+
+## 2026-11-30 · Hybrids based on Joshua's centralized MPC
+
+The hybrids import Joshua's QP, fitted thermal models, day-ahead target rules and device constraints from repository revision `08f5f04`. The modifications and run outputs live in Mehdi's directory. Each variant uses the official 25-home portfolio and applies only the first planned action. Online updates observe completed hours. February and July were previously inspected benchmarks for Mehdi's project.
+
+| Variant | Horizon | Change tested |
+|---|---:|---|
+| `feedback` | 8 h | Apply the latest home electricity forecast error with a decaying weight. Learn separate thermal corrections near low and high pump power. |
+| `tracking` | 8 h | Same feedback controller, with the squared tracking weight increased from 100 to 220. |
+| `hourly` | 14 h | Learn recurring thermal bias by hour and adjust near-term forecasts when a particular home repeatedly gets too hot or cold. |
+| `adaptive` | 14 h | Estimate a per-home thermal correction using recursive least squares on time, issued weather, temperature, recent trend and previous pump power. |
+| `district` | 24 h | Add an hourly correction for the difference between planned and metered district import. Reduce the terminal battery weight and use a tracking weight of 180. |
+| `calibrated` | 24 h | Add separate hot and cold planning margins for each home using temperature quantiles from days 2–15 of Joshua's training run. |
+| `response` | 24 h | Add a model of each home's immediate temperature response fitted on a separate training-month simulation. Apply repeatable random changes to the training thermostat, fit a regularized regression and linearize the response around the previous command inside the QP. |
+| `calendar` | 24 h | Forecast plug and hot-water demand from comparable weekdays or weekends. Estimate extra metered import caused by forecast errors around zero at each home. Use Joshua's thermal model and bias correction. |
+
+The 14-hour hourly correction reached 39.16% CV-RMSE in January but missed the comfort cutoff by 0.13 K·h. Two additional Vermont runs tested tracking weights of 160 and 190 for that configuration. In June the calendar variant had a −4.94% signed bias. Two additional Texas runs used 35% or zero of its positive meter correction, restored the original 1°C cap on the comfort margin and used a pump smoothing weight of 0.5.
+
+**Selection.** Apply Joshua's published training rule to ten configurations per climate. Minimize full-month CV-RMSE subject to median discomfort at or below 15 K·h in Vermont or 5 K·h in Texas. Score the selected challenger for each climate on the entire benchmark month, including warm-up. Rerun Joshua's unmodified final policy in the same installation to check the effect of solver and environment differences. The training scores for fitted variants include hours used in model fitting.
+
+**Environment.** Python 3.11.9, CVXPY 1.6.7, OSQP 1.0.4, Clarabel 0.11.1, NumPy 1.26.4 and PyTorch 2.5.1. CVXPY issued accuracy warnings on some solves, including the reference runs. The shared evaluator scores the loads and temperatures actually realized by CityLearn.
+
+| Training configuration | VT CV-RMSE (%) | VT median (K·h) | TX CV-RMSE (%) | TX median (K·h) |
+|---|---:|---:|---:|---:|
+| Joshua, committed reference | 39.61 | 12.38 | 19.20 | 2.33 |
+| feedback | 43.59 | 12.33 | 21.36 | 2.33 |
+| tracking | 40.86 | 19.90 | 21.34 | 2.33 |
+| hourly | 39.16 | 15.13 | 21.11 | 2.33 |
+| adaptive | 42.79 | 24.43 | 21.24 | 2.33 |
+| district | 43.77 | 18.61 | 22.03 | 2.39 |
+| calibrated | 46.72 | 25.67 | 22.19 | 2.35 |
+| response | 40.58 | 18.53 | 22.14 | 2.46 |
+| calendar | 39.80 | 13.37 | 20.06 | 3.03 |
+| hourly160 | 40.30 | 12.02 | — | — |
+| **hourly190** | **39.63** | **12.49** | — | — |
+| calendar35 | — | — | 18.77 | 2.33 |
+| **calendar0** | — | — | **18.76** | **2.33** |
+
+The runner exposes the selected policies, `hourly190` for Vermont and `calendar0` for Texas. Use `--period train` to replay either policy on its training month. The preceding table preserves the discarded trials. Each run writes its trajectory and summary under Mehdi’s ignored `results/` directory.
+
+| Test benchmark | NMBE (%) | CV-RMSE (%) | Median discomfort (K·h) | Exceedance (%) |
+|---|---:|---:|---:|---:|
+| Vermont · Joshua committed | +33.30 | 43.92 | 15.12 | 4.83 |
+| Vermont · Joshua local rerun | +33.28 | 43.89 | 15.27 | 4.89 |
+| Vermont · hourly190 | +31.83 | 43.00 | 20.81 | 7.64 |
+| Texas · Joshua committed | +3.87 | 16.77 | 1.95 | 0.87 |
+| Texas · Joshua local rerun | +3.90 | 16.78 | 1.95 | 0.87 |
+| Texas · calendar0 | +3.27 | 15.99 | 1.96 | 0.88 |
+
+February tracking improved at a comfort cost. Against the local reference, 23 of 25 homes accumulated more discomfort. Cold building-hours increased from 719 to 1,138, hot building-hours from 103 to 146. July had 163 out-of-band building-hours against 161 for the local reference out of 18,600. When scoring hours after the first 15 separately, both Texas policies had zero median discomfort.
+
+The shared evaluator reproduced the four reported metrics from all 24 saved trajectories within 0.0001. Each trajectory covers every expected hour for all 25 homes. The selected tests and local reference tests completed with zero solver fallbacks. A second February run reproduced the selected controller's scores.
