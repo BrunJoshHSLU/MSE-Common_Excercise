@@ -1,2 +1,8 @@
-# Generated monthly evaluation tables.
-/results/
+# Keep generated runs local except for the two published test-month figures.
+/results/*
+!/results/hybrid_vt_test_hourly190/
+!/results/hybrid_tx_test_calendar0/
+/results/hybrid_vt_test_hourly190/*
+/results/hybrid_tx_test_calendar0/*
+!/results/hybrid_vt_test_hourly190/controller_overview.png
+!/results/hybrid_tx_test_calendar0/controller_overview.png
