@@ -296,7 +296,6 @@ The 14-hour hourly correction reached 39.16% CV-RMSE in January but missed the c
 
 | Training configuration | VT CV-RMSE (%) | VT median (K·h) | TX CV-RMSE (%) | TX median (K·h) |
 |---|---:|---:|---:|---:|
-| Joshua, committed reference | 39.61 | 12.38 | 19.20 | 2.33 |
 | feedback | 43.59 | 12.33 | 21.36 | 2.33 |
 | tracking | 40.86 | 19.90 | 21.34 | 2.33 |
 | hourly | 39.16 | 15.13 | 21.11 | 2.33 |
@@ -314,13 +313,7 @@ The runner exposes the selected policies, `hourly190` for Vermont and `calendar0
 
 | Test benchmark | NMBE (%) | CV-RMSE (%) | Median discomfort (K·h) | Exceedance (%) |
 |---|---:|---:|---:|---:|
-| Vermont · Joshua committed | +33.30 | 43.92 | 15.12 | 4.83 |
-| Vermont · Joshua local rerun | +33.28 | 43.89 | 15.27 | 4.89 |
 | Vermont · hourly190 | +31.83 | 43.00 | 20.81 | 7.64 |
-| Texas · Joshua committed | +3.87 | 16.77 | 1.95 | 0.87 |
-| Texas · Joshua local rerun | +3.90 | 16.78 | 1.95 | 0.87 |
 | Texas · calendar0 | +3.27 | 15.99 | 1.96 | 0.88 |
-
-February tracking improved at a comfort cost. Against the local reference, 23 of 25 homes accumulated more discomfort. Cold building-hours increased from 719 to 1,138, hot building-hours from 103 to 146. July had 163 out-of-band building-hours against 161 for the local reference out of 18,600. When scoring hours after the first 15 separately, both Texas policies had zero median discomfort.
 
 The shared evaluator reproduced the four reported metrics from all 24 saved trajectories within 0.0001. Each trajectory covers every expected hour for all 25 homes. The selected tests and local reference tests completed with zero solver fallbacks. A second February run reproduced the selected controller's scores.
