@@ -62,13 +62,13 @@ class Controller(TunedPIController):
         env: CityLearnEnv,
         climate: str = "VT",
         period: str = "train",
-        horizon: int = 24,
+        horizon: int = 24, # maybe train with 12 or 48
         minimum_soc: float = 0.10,
         maximum_soc: float = 0.90,
         target_soc: float = 0.50,
-        tracking_weight: float = 1.0,
-        battery_usage_weight: float = 0.001,
-        terminal_soc_weight: float = 0.10,
+        tracking_weight: float = 1.0, # this tells the MPC how important following the CE reference is; if tracking is poor, might increase this
+        battery_usage_weight: float = 0.001, # a low value means to not charge and discharge unnecessarily; if this is too high, the battery barely moves, which could lead to poor tracking; but we also don't want lots of battery cycling
+        terminal_soc_weight: float = 0.10, # this discourages the optimizer from exploiting all battery energy now and leaving the batteries empty after horizon amount of hours 
         **kwargs: Any,
     ):
         """Initialize the centralized MPC.
@@ -279,10 +279,15 @@ class Controller(TunedPIController):
             (effective_horizon + 1, number_of_buildings),
         )
 
+        maximum_actions_matrix = np.tile(
+            maximum_actions.reshape(1, -1),
+            (effective_horizon, 1),
+        )
+
         constraints = [
             soc[0, :] == soc_initial,
-            charge_action <= maximum_actions,
-            discharge_action <= maximum_actions,
+            charge_action <= maximum_actions_matrix,
+            discharge_action <= maximum_actions_matrix,
         ]
 
         charge_efficiency = 0.95
@@ -320,9 +325,14 @@ class Controller(TunedPIController):
         #
         # Negative action:
         #     battery discharging decreases portfolio electricity demand.
+        capacity_matrix_kwh = np.tile(
+            capacities_kwh.reshape(1, -1),
+            (effective_horizon, 1),
+        )
+
         battery_power_kw = cp.multiply(
             charge_action - discharge_action,
-            capacities_kwh.reshape(1, -1),
+            capacity_matrix_kwh,
         )
 
         portfolio_battery_power_kw = cp.sum(
