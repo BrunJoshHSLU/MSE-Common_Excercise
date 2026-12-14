@@ -1,0 +1,28 @@
+,value
+climate,TX
+period,train
+season,cooling
+time_steps,720
+buildings,25
+nmbe_pct,1.8120624905971405
+cvrmse_pct,16.438247133141942
+comfort_band_c,22-26
+discomfort_mean_Kh,28.950207
+discomfort_median_Kh,20.907871
+exceedance_hours_total,1553.0
+exceedance_pct_portfolio,8.627777777777778
+energy_kwh,17440.176
+peak_kw,39.030212
+peak_time,2018-06-29 07:00:00
+daily_nmbe_median_pct,1.1980419143042011
+daily_cvrmse_median_pct,15.826577538327925
+peak_to_valley_median,2.0072544
+load_factor_mean,0.7508879
+ramping_mean_kw,104.48694
+baseline_energy_kwh,20557.655017062956
+energy_change_pct,-15.164566353630475
+baseline_peak_kw,81.97882010000001
+baseline_peak_time,2018-06-24 20:00:00
+baseline_peak_to_valley_median,163.926718910795
+baseline_load_factor_mean,0.4618014684229917
+baseline_ramping_mean_kw,152.94548943576

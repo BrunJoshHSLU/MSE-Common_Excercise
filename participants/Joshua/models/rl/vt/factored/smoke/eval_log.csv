@@ -1,0 +1,2 @@
+timesteps,hours,steps_per_s,nmbe_pct,cvrmse_pct,discomfort_median_Kh,discomfort_mean_Kh,exceedance_pct,score
+512,0.028,16.4,10.954309852523757,55.583956603981456,1532.1559,1712.5011,67.88709677419355,2532.1558837890625

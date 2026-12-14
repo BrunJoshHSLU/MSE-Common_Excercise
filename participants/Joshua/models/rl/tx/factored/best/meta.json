@@ -1,0 +1,41 @@
+{
+  "climate": "TX",
+  "timesteps": 1044480,
+  "hours": 7.871,
+  "steps_per_s": 38.1,
+  "nmbe_pct": 0.12974265335860138,
+  "cvrmse_pct": 26.498301925444203,
+  "discomfort_median_Kh": "60.175385",
+  "discomfort_mean_Kh": "71.87556",
+  "exceedance_pct": 17.68888888888889,
+  "score": 1060.1753845214844,
+  "variant": "factored",
+  "algo": "factored",
+  "sde": true,
+  "hp_init": true,
+  "ppo": {
+    "n_steps": 2048,
+    "batch_size": 1024,
+    "n_epochs": 5,
+    "learning_rate": 0.0002,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.0,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "target_kl": 0.05,
+    "use_sde": true,
+    "sde_sample_freq": 24
+  },
+  "log_std_init": -3.0,
+  "reward": {
+    "w_track": 100.0,
+    "w_comfort": 1.0,
+    "w_comfort_sq": 1.0,
+    "w_margin": 0.1,
+    "margin": 0.5,
+    "w_bat": 0.001
+  },
+  "seed": 0
+}

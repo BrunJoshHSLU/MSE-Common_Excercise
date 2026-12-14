@@ -4,3 +4,4 @@ scipy           # constrained least squares for system identification (Phase 2/3
 pyyaml          # per-climate controller configs (Phase 2+)
 pytest          # participants/Joshua/tests
 matplotlib      # Phase 3+ model plots
+stable-baselines3>=2.0   # RL_controller.py (PPO); already in the citylearn conda env
