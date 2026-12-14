@@ -4,23 +4,23 @@ period,train
 season,heating
 time_steps,744
 buildings,25
-nmbe_pct,38.98312350654919
-cvrmse_pct,58.15824587979097
+nmbe_pct,40.182671917264635
+cvrmse_pct,55.42076301337374
 comfort_band_c,20-24
 discomfort_mean_Kh,225.94566
 discomfort_median_Kh,225.82205
 exceedance_hours_total,5171.0
 exceedance_pct_portfolio,27.801075268817204
-energy_kwh,102948.516
-peak_kw,328.31992
+energy_kwh,103837.06
+peak_kw,330.35046
 peak_time,2018-01-07 07:00:00
-daily_nmbe_median_pct,45.09317985173479
-daily_cvrmse_median_pct,60.25864029837048
-peak_to_valley_median,2.8181696
-load_factor_mean,0.7299775
-ramping_mean_kw,340.19867
+daily_nmbe_median_pct,45.212528617530225
+daily_cvrmse_median_pct,57.601636968192906
+peak_to_valley_median,2.576355
+load_factor_mean,0.74325794
+ramping_mean_kw,348.16635
 baseline_energy_kwh,102948.5203441788
-energy_change_pct,-4.584018097317676e-06
+energy_change_pct,0.8630936635617599
 baseline_peak_kw,328.3198746
 baseline_peak_time,2018-01-07 07:00:00
 baseline_peak_to_valley_median,2.8181697796248475

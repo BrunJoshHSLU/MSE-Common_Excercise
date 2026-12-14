@@ -1,2 +1,6 @@
-# Generated monthly evaluation tables.
-/results/
+# Only the selected controller outputs are published.
+results/*
+!results/mpc/
+!results/rl_mpc/
+!results/rl_scheduled/
+local-archive/

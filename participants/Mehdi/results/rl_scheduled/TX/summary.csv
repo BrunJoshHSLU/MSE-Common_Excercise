@@ -1,0 +1,9 @@
+,value
+climate,TX
+period,test
+time_steps,744
+buildings,25
+nmbe_pct,-2.138549018106748
+cvrmse_pct,28.555673012858183
+discomfort_median_Kh,5.9555244
+exceedance_pct_portfolio,3.967741935483871

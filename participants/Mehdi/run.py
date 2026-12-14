@@ -1,48 +1,69 @@
-﻿"""Fit the final climate-specific MPC on its training month and score its test month."""
-
+"""Replay one of Mehdi's three final controllers on the CE1 test month."""
 import argparse
-import sys
 from pathlib import Path
+import sys
 
-import torch  # Import before pandas on Windows.
+import torch
+import numpy as np
+import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / 'common'))
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "common")]
+from common.evaluation import compute_metrics, dataset_dir
 
-import pandas as pd
 
-from common.evaluation import BASELINES_DIR, PERIODS, SimulationResult, collect, evaluate, load_reference, make_env
-from controller import Controller
-from model import fit, training_trace
+SUMMARY_FIELDS = ["climate", "period", "time_steps", "buildings", "nmbe_pct",
+                  "cvrmse_pct", "discomfort_median_Kh", "exceedance_pct_portfolio"]
+
+
+def simulate_rl(family, climate):
+    from stable_baselines3 import SAC
+    from rl_control import rollout
+    from rl_storage_schedule import ThermalStoragePortfolio
+
+    controller = ThermalStoragePortfolio
+    if family == "rl_mpc":
+        from rl_mpc import SupervisedPortfolio
+        controller = SupervisedPortfolio
+
+    folder = HERE / "policies" / climate
+    policy = SAC.load(folder / "sac.zip", device="cpu")
+    weather = pd.read_csv(dataset_dir(climate) / "weather.csv").outdoor_dry_bulb_temperature
+    with np.load(folder / "development.npz") as data:
+        hours = data["hours"]
+        temps = data["temperature"]
+        # The scheduled controller originally fitted its models on simulator float32
+        # temperatures. The MPC supervisor fitted them on a float64 CSV replay.
+        if family == "rl_scheduled":
+            temps = temps.astype(np.float32)
+        training = pd.DataFrame(temps, index=hours, columns=data["names"])
+        profile = pd.DataFrame(data["base"][24:]).groupby(hours[24:] % 24).mean().to_numpy()
+        env = controller(climate, training, profile, data["power"], weather.to_numpy()[hours], data["rating"])
+        if [home.name for home in env.sim.buildings] != list(training.columns):
+            raise ValueError("Policy calibration does not match simulator building order")
+    return rollout(env, policy)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--climate', choices=('TX', 'VT'), required=True)
-    climate = parser.parse_args().climate
+    parser.add_argument("controller", choices=["rl_scheduled", "mpc", "rl_mpc"])
+    parser.add_argument("climate", choices=["VT", "TX"])
+    parser.add_argument("--output", type=Path, default=HERE/"results")
+    args = parser.parse_args()
     torch.set_num_threads(1)
-    trace, buildings = training_trace(climate)
-    model = fit(climate, trace, buildings)
-    start, end = PERIODS[climate]['test']
-    reference = load_reference(climate, start, end - start + 1)
-    env = make_env(climate, 'test', central_agent=True)
-    observations, _ = env.reset()
-    controller = Controller(env, climate, model, reference)
-    while not env.terminated:
-        observations, _, _, _, _ = env.step(controller.predict(observations))
-
-    result = collect(env, climate, 'test')
-    baseline = SimulationResult.from_csv(BASELINES_DIR / f'baseline_{climate.lower()}_test.csv')
-    report = evaluate(result, baseline)
-    out = HERE / 'results' / f'{climate.lower()}_test'
-    result.to_csv(out / 'timeseries.csv')
-    report['daily'].to_csv(out / 'daily.csv', index=False)
-    report['buildings'].to_csv(out / 'buildings.csv')
-    pd.Series(report['summary']).to_csv(out / 'summary.csv', header=['value'])
-    print(f'Saved {climate} test results to {out}')
+    if args.controller == "mpc":
+        from mpc import simulate
+        result = simulate(args.climate)
+    else:
+        result = simulate_rl(args.controller, args.climate)
+    out = args.output / args.controller / args.climate
+    out.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out/"timeseries.csv")
+    summary = compute_metrics(result)["summary"]
+    pd.Series(summary).loc[SUMMARY_FIELDS].to_csv(out/"summary.csv", header=["value"])
+    print(out, summary["cvrmse_pct"], flush=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
