@@ -209,7 +209,17 @@ class BatteryRLEnv(gym.Env):
             portfolio_load - target
         ) / self.reward_scale_kw
 
-        reward = -float(tracking_error ** 2)
+        # Penalize unnecessary battery charging and discharging.
+        battery_usage = float(
+            np.mean(np.abs(action))
+        )
+
+        battery_usage_weight = 0.05
+
+        reward = -float(
+            tracking_error ** 2
+            + battery_usage_weight * battery_usage
+        )        
 
         terminated = bool(
             terminated or self.env.terminated
