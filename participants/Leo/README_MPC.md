@@ -72,7 +72,7 @@ The current version is a simple load forecast. It does not yet predict daily loa
 ## How to run
 ```bash
 .\.venv\Scripts\python.exe participants\Leo\run_mpc.py --climate VT --period train
-.\.venv\Scripts\python.exe participants\Leo\run_mpc.py --climate XT --period train
+.\.venv\Scripts\python.exe participants\Leo\run_mpc.py --climate TX --period train
 .\.venv\Scripts\python.exe participants\Leo\run_mpc.py --climate VT --period test
 .\.venv\Scripts\python.exe participants\Leo\run_mpc.py --climate TX --period test
 ```
@@ -84,7 +84,8 @@ The current version is a simple load forecast. It does not yet predict daily loa
 - exceedance: 27.80%
 
 ## Results (test month)
-| Climate | NMBE [%] | CV-RMSE [%] | Discomfort, median building [K·h] | Exceedance [% of hours] | Notes |
-|---------|----------|-------------|-----------------------------------|-------------------------|-------|
-| VT      |          |             |                                   |                         |       |
-| TX      |          |             |                                   |                         |       |
+| Climate | NMBE [%] | CV-RMSE [%] | Discomfort, median building [K·h] | Exceedance [% of hours] | Notes            |
+|---------|----------|-------------|-----------------------------------|-------------------------|------------------|
+| VT      | 48.54    | 72.58       | 170.48                            | 23.45                   | 1st version      |
+| VT      |          |             |                                   |                         | 2nd version      |
+| TX      | 19.93    | 83.92       | 197.07                            | 32.18                   | 1st version      |

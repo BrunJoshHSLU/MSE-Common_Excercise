@@ -63,7 +63,7 @@ class Controller(TunedPIController):
         climate: str = "VT",
         period: str = "train",
         horizon: int = 24, # maybe train with 12 or 48
-        minimum_soc: float = 0.10,
+        minimum_soc: float = 0.0,
         maximum_soc: float = 0.90,
         target_soc: float = 0.50,
         tracking_weight: float = 1.0, # this tells the MPC how important following the CE reference is; if tracking is poor, might increase this
@@ -251,8 +251,13 @@ class Controller(TunedPIController):
             return np.zeros(number_of_buildings, dtype=float)
 
         soc_initial = self._read_battery_soc()
+        if time_step == 0:
+            print("Initial battery SOC:", soc_initial)
         capacities_kwh = self._read_battery_capacities()
         maximum_actions = self._read_maximum_battery_actions()
+
+        battery_efficiencies = self._read_battery_efficiencies()
+        battery_losses = self._read_battery_losses()
 
         portfolio_forecast_kw = self._create_portfolio_load_forecast(
             horizon=effective_horizon,
@@ -290,24 +295,34 @@ class Controller(TunedPIController):
             discharge_action <= maximum_actions_matrix,
         ]
 
-        charge_efficiency = 0.95
-        discharge_efficiency = 0.95
+        # Battery SOC dynamics with battery-specific efficiencies
+        # and hourly standby losses.
+        #
+        # CityLearn:
+        # - stores SOC as a fraction between 0 and 1;
+        # - uses sqrt(efficiency) for charge/discharge conversion;
+        # - applies standby losses before charging/discharging.
 
-        # Approximate action-to-energy conversion:
-        # action 1.0 corresponds to one battery-capacity unit over one
-        # simulation step. This conversion must later be checked against the
-        # exact local CityLearn electrical-storage implementation.
         for prediction_step in range(effective_horizon):
-            soc_change = (
-                charge_efficiency
-                * charge_action[prediction_step, :]
-                - discharge_action[prediction_step, :]
-                / discharge_efficiency
+
+            soc_after_losses = cp.multiply(
+                1.0 - battery_losses,
+                soc[prediction_step, :],
+            )
+
+            charged_soc = cp.multiply(
+                battery_efficiencies,
+                charge_action[prediction_step, :],
+            )
+
+            discharged_soc = cp.multiply(
+                1.0 / battery_efficiencies,
+                discharge_action[prediction_step, :],
             )
 
             constraints.append(
                 soc[prediction_step + 1, :]
-                == soc[prediction_step, :] + soc_change
+                == soc_after_losses + charged_soc - discharged_soc
             )
 
             constraints.append(
@@ -394,6 +409,15 @@ class Controller(TunedPIController):
 
         if not solved:
             self.mpc_failure_count += 1
+
+            if time_step < 3 or time_step % 24 == 0:
+                print(
+                    f"MPC solver failed at step {time_step}: "
+                    f"status={problem.status}, "
+                    f"SOC min={np.min(soc_initial):.4f}, "
+                    f"SOC max={np.max(soc_initial):.4f}"
+                )
+
             return None
 
         if charge_action.value is None or discharge_action.value is None:
@@ -411,6 +435,10 @@ class Controller(TunedPIController):
 
         self.last_objective_value = float(problem.value)
 
+        self.predicted_next_soc = np.asarray(
+            soc.value[1, :], dtype=float
+        ).copy()
+
         first_action = np.clip(
             first_action,
             -maximum_actions,
@@ -419,15 +447,25 @@ class Controller(TunedPIController):
 
         # Print compact diagnostics once per day.
         if time_step % 24 == 0:
+
+            active_batteries = np.count_nonzero(
+                np.abs(first_action) > 1e-4
+            )
+
             print(
                 "MPC "
                 f"step={time_step:4d}, "
                 f"status={problem.status}, "
                 f"objective={problem.value:.6f}, "
-                f"portfolio_forecast="
-                f"{portfolio_forecast_kw[0]:.2f} kW, "
-                f"reference={reference_forecast_kw[0]:.2f} kW, "
-                f"battery_action_sum={np.sum(first_action):.3f}"
+                f"portfolio_forecast={float(portfolio_forecast_kw[0]):.2f} kW, "
+                f"reference={float(reference_forecast_kw[0]):.2f} kW, "
+                f"action_sum={np.sum(first_action):.3f}, "
+                f"action_min={np.min(first_action):.3f}, "
+                f"action_max={np.max(first_action):.3f}, "
+                f"active_batteries={active_batteries}, "
+                f"SOC_min={np.min(soc_initial):.3f}, "
+                f"SOC_mean={np.mean(soc_initial):.3f}, "
+                f"SOC_max={np.max(soc_initial):.3f}"
             )
 
         return first_action
@@ -467,10 +505,15 @@ class Controller(TunedPIController):
         return False
 
     def _load_reference_profile(self) -> np.ndarray:
-        """Load the official CE reference profile for this episode."""
+        """Load the official CE reference for the current episode."""
 
-        start_index = 0
-        expected_length = self._episode_length()
+        start_index = int(
+            self.env.episode_tracker.episode_start_time_step
+        )
+
+        expected_length = int(
+            self.env.episode_time_steps
+        )
 
         reference = load_reference(
             self.climate,
@@ -478,22 +521,26 @@ class Controller(TunedPIController):
             expected_length,
         )
 
-        # load_reference may return a Series, DataFrame, list or ndarray.
-        if hasattr(reference, "to_numpy"):
-            reference = reference.to_numpy()
+        reference = np.asarray(reference, dtype=float).reshape(-1)
 
-        reference = np.asarray(reference, dtype=float).squeeze()
-
-        if reference.ndim != 1:
-            reference = reference.reshape(-1)
-
-        if len(reference) == 0:
-            raise ValueError("The loaded reference profile is empty.")
+        if len(reference) != expected_length:
+            raise ValueError(
+                f"Expected {expected_length} reference values, "
+                f"but received {len(reference)}."
+            )
 
         if not np.all(np.isfinite(reference)):
             raise ValueError(
-                "The reference profile contains non-finite values."
+                "The reference profile contains invalid values."
             )
+
+        print(
+            f"Reference start index: {start_index}\n"
+            f"Reference length: {len(reference)}\n"
+            f"Reference min: {np.min(reference):.2f} kW\n"
+            f"Reference max: {np.max(reference):.2f} kW\n"
+            f"Reference mean: {np.mean(reference):.2f} kW"
+        )
 
         return reference
 
@@ -509,40 +556,18 @@ class Controller(TunedPIController):
 
         return starts[(self.climate, self.period)]
 
-    def _episode_length(self) -> int:
-        """Return the number of simulation steps in the current episode."""
+        def _episode_length(self) -> int:
+            """Return the number of time steps in the current episode."""
 
-        candidates = [
-            "time_steps",
-            "episode_time_steps",
-        ]
+            start = int(
+                self.env.episode_tracker.episode_start_time_step
+            )
 
-        for attribute_name in candidates:
-            if not hasattr(self.env, attribute_name):
-                continue
+            end = int(
+                self.env.episode_tracker.episode_end_time_step
+            )
 
-            value = getattr(self.env, attribute_name)
-
-            try:
-                length = len(value)
-            except TypeError:
-                try:
-                    length = int(value)
-                except (TypeError, ValueError):
-                    continue
-
-            if length > 0:
-                return length
-
-        # CE monthly episode defaults.
-        lengths = {
-            ("VT", "train"): 744,
-            ("VT", "test"): 672,
-            ("TX", "train"): 720,
-            ("TX", "test"): 744,
-        }
-
-        return lengths[(self.climate, self.period)]
+            return end - start + 1
 
     def _effective_horizon(self, time_step: int) -> int:
         """Shorten the MPC horizon near the end of the episode."""
@@ -677,11 +702,14 @@ class Controller(TunedPIController):
         return float("nan")
 
     def _read_battery_soc(self) -> np.ndarray:
-        """Read current battery SOC for all buildings."""
+        """Read the current SOC of every building battery."""
 
         soc_values = []
 
+        time_step = self._get_time_step()
+
         for building in self.env.buildings:
+
             storage = getattr(
                 building,
                 "electrical_storage",
@@ -689,40 +717,57 @@ class Controller(TunedPIController):
             )
 
             if storage is None:
-                soc_values.append(self.target_soc)
+                soc_values.append(0.0)
                 continue
 
-            soc_value = self._last_finite_value(
-                getattr(storage, "soc", None)
+            soc_array = np.asarray(
+                storage.soc,
+                dtype=float,
             )
 
-            if soc_value is None:
-                soc_values.append(self.target_soc)
-                continue
-
-            capacity = self._positive_scalar(
-                getattr(storage, "capacity", None),
-                fallback=1.0,
-            )
-
-            # Some CityLearn versions expose SOC as stored energy in kWh,
-            # while others may expose it directly as a fraction.
-            if soc_value > 1.0 + 1.0e-6:
-                soc_fraction = soc_value / capacity
-            else:
-                soc_fraction = soc_value
+            # At the start of the episode, use the initial SOC.
+            # During the episode, read the most recently completed step.
+            soc_value = soc_array[time_step]
 
             soc_values.append(
-                float(
-                    np.clip(
-                        soc_fraction,
-                        self.minimum_soc,
-                        self.maximum_soc,
-                    )
-                )
+                float(np.clip(soc_value, 0.0, 1.0))
             )
 
         return np.asarray(soc_values, dtype=float)
+
+    def _read_battery_efficiencies(self) -> np.ndarray:
+        """Read battery charging/discharging efficiency factors."""
+
+        efficiencies = []
+
+        for building in self.env.buildings:
+            storage = building.electrical_storage
+
+            if storage is None:
+                efficiencies.append(1.0)
+                continue
+
+            efficiency = float(storage.efficiency)
+
+            efficiencies.append(np.sqrt(efficiency))
+
+        return np.asarray(efficiencies, dtype=float)
+
+    def _read_battery_losses(self) -> np.ndarray:
+        """Read battery hourly standby-loss coefficients."""
+
+        losses = []
+
+        for building in self.env.buildings:
+            storage = building.electrical_storage
+
+            if storage is None:
+                losses.append(0.0)
+                continue
+
+            losses.append(float(storage.loss_coefficient))
+
+        return np.asarray(losses, dtype=float)
 
     def _read_battery_capacities(self) -> np.ndarray:
         """Read battery capacities in kWh."""

@@ -12,6 +12,7 @@ Baseline: tuned PI thermostat (common/tuned_pi.py), runs stored in common/baseli
 import argparse
 import sys
 from pathlib import Path
+import numpy as np
 
 # On some Windows setups torch must be imported before pandas/numpy, otherwise
 # loading its DLLs fails (WinError 1114). Harmless everywhere else.
@@ -46,8 +47,35 @@ def main():
 
     observations, _ = env.reset()
     while not env.terminated:
+
+        time_step = env.time_step
+
         actions = agent.predict(observations)
+
         observations, _, _, _, _ = env.step(actions)
+
+        if time_step < 5 and hasattr(agent, "predicted_next_soc"):
+
+            actual_soc = np.array([
+                building.electrical_storage.soc[time_step + 1]
+                for building in env.buildings
+            ])
+
+            predicted_soc = agent.predicted_next_soc
+
+            battery_index = np.argmax(
+                np.abs(agent.current_battery_actions)
+            )
+
+            print(
+                "Step:", time_step,
+                "Battery:", battery_index,
+                "Action:", agent.current_battery_actions[battery_index],
+                "Predicted SOC:", predicted_soc[battery_index],
+                "Actual SOC:", actual_soc[battery_index],
+                "Difference:",
+                actual_soc[battery_index] - predicted_soc[battery_index]
+            )
 
     result = collect(env, args.climate, args.period) # extracts your simulation results
     baseline = None if args.no_baseline else load_baseline(args.climate, args.period) # loads the stored tuned PI baseline

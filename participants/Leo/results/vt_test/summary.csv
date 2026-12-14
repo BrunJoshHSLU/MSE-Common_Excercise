@@ -4,23 +4,23 @@ period,test
 season,heating
 time_steps,672
 buildings,25
-nmbe_pct,44.91059556674727
-cvrmse_pct,70.72973538307537
+nmbe_pct,47.86320722714538
+cvrmse_pct,71.23379888548389
 comfort_band_c,20-24
 discomfort_mean_Kh,164.8497
 discomfort_median_Kh,170.47734
 exceedance_hours_total,3939.0
 exceedance_pct_portfolio,23.446428571428573
-energy_kwh,65391.23
-peak_kw,220.61966
+energy_kwh,66723.61
+peak_kw,233.43234
 peak_time,2018-02-03 09:00:00
-daily_nmbe_median_pct,45.947249285161675
-daily_cvrmse_median_pct,71.94057074019062
-peak_to_valley_median,7.6315536
-load_factor_mean,0.6859936
-ramping_mean_kw,299.6718
+daily_nmbe_median_pct,47.45267362860261
+daily_cvrmse_median_pct,71.28360398899915
+peak_to_valley_median,5.0839033
+load_factor_mean,0.6943823
+ramping_mean_kw,300.62616
 baseline_energy_kwh,65391.2336260383
-energy_change_pct,-4.828305151409328e-06
+energy_change_pct,2.0375449048435694
 baseline_peak_kw,220.61968869999998
 baseline_peak_time,2018-02-03 09:00:00
 baseline_peak_to_valley_median,7.631553068389893
