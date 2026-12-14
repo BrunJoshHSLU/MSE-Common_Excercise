@@ -1,0 +1,2 @@
+# Install in the repository's CityLearn environment (Gymnasium 0.28.1).
+stable-baselines3==2.2.1

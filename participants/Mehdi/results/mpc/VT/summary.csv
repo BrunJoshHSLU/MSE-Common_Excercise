@@ -1,0 +1,9 @@
+,value
+climate,VT
+period,test
+time_steps,672
+buildings,25
+nmbe_pct,31.82585181886837
+cvrmse_pct,43.0007780882969
+discomfort_median_Kh,20.813463
+exceedance_pct_portfolio,7.642857142857143

@@ -1,39 +1,38 @@
-﻿# Mehdi · Portfolio MPC
+﻿# Mehdi · District energy control
 
-The goal is to make 25 homes follow an hourly district electricity target while keeping residents comfortable. Vermont is a winter heating case with a 20–24 °C comfort band. Texas is a summer cooling case with a 22–26 °C band. Each hour the controller plans ahead, applies its first action and updates the plan when new measurements arrive.
+Three controllers coordinate heat pumps and batteries across 25 homes. Each tries to follow the hourly district grid-import target while maintaining indoor temperatures within 20–24 °C in Vermont and 22–26 °C in Texas. The development months were January and June, respectively. The results below cover all 672 hours of February and 744 hours of July, including simulator warm-up. Both test months were examined during earlier development.
 
-## How the controller evolved
+## Final results
 
-1. **Start with the thermostat and batteries.** I ran the shared thermostat with idle batteries to measure how each home used electricity and how its indoor temperature changed. My first model predictive controller (MPC) used batteries to shift grid demand while the thermostat controlled comfort. In the January simulation, heating alone used more electricity than the district target allowed over the month. Moving battery energy between hours could address timing, but closing that energy gap also required changing heating decisions.
-2. **Plan heat pumps and batteries together.** My first joint controller simulated 18 candidate plans over 12 hours. Each home had its own temperature model and starting pump command, but each plan tried a shared adjustment across the homes. Checking individual homes revealed where that approach struggled. A district could track its target while particular homes stayed too cold or too warm.
-3. **Use feedback where the forecasts missed.** I tested more detailed temperature models, but they did not consistently improve forecasts across the validation weeks. In Vermont, adjusting heating from each home's measured temperature and recent trend reduced cold hours. In Texas, I combined that feedback with battery scheduling by dynamic programming, then added early cooling for homes warming toward the afternoon limit. This reduced July median discomfort from 70.47 to 32.19 K·h.
-4. **Use Joshua’s optimizer to choose the actions.** Each hour, his quadratic program uses forecasts to choose heating or cooling power and battery charge or discharge for each home. I kept that optimizer and changed the forecasts it receives. The training runs selected a different approach for each climate. [Joshua’s optimizer](../Joshua/mpc_controller.py)
+Each result folder contains the hourly trajectory and its summary. Bold indicates the best value among the three controllers within each climate.
 
-### What the final controllers do
-
-- **Vermont learns from each home’s forecast errors.** Suppose a home was predicted to reach 21 °C at 7 a.m. and the thermometer reads 20 °C. The controller records the one-degree miss. If that home repeatedly comes up cold at 7 a.m., the next plan anticipates a colder morning there. It also tracks how the error varies with pump power, whether the home has recently been outside the comfort band, and whether its other electricity use was higher or lower than expected. The optimizer uses these corrected forecasts to plan heating and battery use over 14 hours. It can schedule more heat for that home before the expected cold period.
-- **Texas estimates household demand from comparable days.** To plan for Saturday at 6 p.m., the controller looks at plug loads and hot-water demand at 6 p.m. over the previous four weeks. Recent weekends carry the most weight. The training-month hourly profile supplies an estimate when little recent history is available. If a home usually uses more electricity on weekend evenings, that expected demand enters the 24-hour plan. The optimizer can then schedule cooling earlier or save battery energy for the evening.
-
-## Test-month results
-
-I tested ten configurations per climate on January (Vermont) and June (Texas). I selected the lowest tracking error among configurations with training median discomfort at or below 15 K·h in Vermont and 5 K·h in Texas. The selected configurations were Vermont’s hourly forecast correction and Texas’s weekday/weekend demand forecast. February and July were scored in full, including simulator warm-up. These months had already been examined during earlier development.
-
-| Climate and test month | Controller | NMBE (%) | CV-RMSE (%) | Median discomfort (K·h) | Exceedance (%) |
+| Climate | Controller | NMBE (%) | CV-RMSE (%) | Median discomfort (K·h) | Exceedance (%) |
 |---|---|---:|---:|---:|---:|
-| Vermont · February | My earlier 12-hour MPC | +40.03 | 56.60 | 83.53 | 16.40 |
-| | My final controller | +31.83 | 43.00 | 20.81 | 7.64 |
-| Texas · July | My earlier 12-hour MPC | −3.10 | 30.94 | 32.19 | 14.05 |
-| | My final controller | +3.27 | 15.99 | 1.96 | 0.88 |
+| Vermont · February | [RL + scheduled batteries](results/rl_scheduled/VT) | +40.37 | 55.98 | 29.38 | 9.97 |
+| Vermont · February | [MPC alone](results/mpc/VT) | +31.83 | **43.00** | **20.81** | **7.64** |
+| Vermont · February | [RL + MPC](results/rl_mpc/VT) | **+30.99** | 44.26 | 20.94 | 8.74 |
+| Texas · July | [RL + scheduled batteries](results/rl_scheduled/TX) | −2.14 | 28.56 | 5.96 | 3.97 |
+| Texas · July | [MPC alone](results/mpc/TX) | +3.27 | 15.99 | 1.96 | **0.88** |
+| Texas · July | [RL + MPC](results/rl_mpc/TX) | **+1.18** | **15.60** | **1.95** | 0.97 |
 
-**NMBE** measures signed energy bias. Positive values mean excess import. **CV-RMSE** measures hourly tracking error as a percentage of mean target demand. **Median discomfort** is the middle home’s accumulated degree-hours outside the band. **Exceedance** is the percentage of all building-hours outside the band.
+NMBE measures signed import bias. Zero means total import matched the target. CV-RMSE measures hourly tracking error relative to the mean target. Median discomfort measures the middle home's accumulated degree-hours outside the comfort band. Exceedance measures the percentage of all building-hours outside the band. Smaller values are better for the last three metrics. [Shared evaluator](../../common/evaluation.py)
 
-## Reproduce the results
+[February MPC graph](results/mpc/VT/controller_overview.png) · [July MPC graph](results/mpc/TX/controller_overview.png)
 
-From the repository root, use the project’s CityLearn environment with Joshua’s MPC dependencies installed. Each command writes the selected controller’s hourly trajectory and summary to `participants/Mehdi/results/`. [MPC dependencies](../Joshua/requirements.txt)
+## How the controllers work
+
+1. **RL + scheduled batteries.** Battery-only learning showed that an agent could spend stored energy before the district needed it. We gave battery timing to a scheduler that looks up to 12 hours ahead and allocates feasible power to individual homes. A separate Soft Actor-Critic policy for each climate adjusts the local thermostats. Per-home feedback uses temperature trends and a three-hour temperature estimate to refine the pump command. The actor weights are frozen during evaluation.
+2. **MPC alone.** We used Joshua's quadratic optimizer to plan per-home pump and battery actions. Vermont corrects recurring hourly temperature-prediction errors and replans over 14 hours. Texas estimates appliance and hot-water demand from comparable weekdays or weekends and replans over 24 hours. Each controller executes the first hour of its plan before incorporating the latest measurements. [Optimizer](../Joshua/mpc_controller.py)
+3. **RL + MPC.** We combined the scheduled RL controller with the climate-specific optimizer. Vermont gives the optimizer 85% of the pump command and 75% of the battery command. It reduces the heating-energy penalty as a home approaches the lower comfort limit. Texas uses a 16-hour plan, blending 65% of the planned cooling command and 90% of the planned battery command with the scheduled RL controller. It then adjusts battery power for half the estimated import difference between planned and requested cooling.
+
+## Reproduce a result
+
+From the repository root, use the project's CityLearn environment with the [project dependencies](../../requirements.txt), [optimizer dependencies](../Joshua/requirements.txt) and [RL dependency](requirements-rl.txt). Choose one controller and one climate per run.
 
 ```bash
-python participants/Mehdi/hybrid_mpc.py --climate VT
-python participants/Mehdi/hybrid_mpc.py --climate TX
+python participants/Mehdi/run.py rl_scheduled VT
+python participants/Mehdi/run.py mpc VT
+python participants/Mehdi/run.py rl_mpc VT
 ```
 
-Use `--period train` to replay a selected policy on its development month. To reproduce the earlier 12-hour MPC, run `python participants/Mehdi/run.py --climate VT` or substitute `TX`. The experiment log records the alternatives tested, their scores and why each finalist was selected. [Experiment history](docs/experiment-history.md)
+Use `TX` for Texas. The default output is `results/<controller>/<climate>/` under this participant folder. Use `--output <directory>` for a separate replay. The two RL families share a frozen [policy and development data](policies) per climate. The development data contain building order, pump ratings, hourly pump power, net load before storage and indoor temperatures used to fit the feedback and forecasting models. Vermont's SAC used seed 41 and four January episodes. Texas used seed 19 and eight June episodes.

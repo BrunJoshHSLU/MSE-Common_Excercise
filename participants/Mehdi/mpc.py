@@ -1,18 +1,16 @@
 """Per-home forecast feedback on Joshua's centralized QP. Run from the repo checkout."""
 
-import argparse
 import sys
 from pathlib import Path
 
 import torch
 import numpy as np
-import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'common')]
 
-from common.evaluation import collect, evaluate, make_env
+from common.evaluation import collect, make_env
 from participants.Joshua.mpc_controller import CentralMPCController
 
 
@@ -128,35 +126,16 @@ class CalendarMPC(CentralMPCController):
         return np.maximum(prediction, 0)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--climate', choices=['VT', 'TX'], required=True)
-    parser.add_argument('--period', choices=['train', 'test'], default='test')
-    args = parser.parse_args()
-    if args.climate == 'VT':
+def simulate(climate):
+    if climate == "VT":
         controller = HourlyFeedbackMPC
         options = dict(horizon=14, w_track=190)
-        variant = 'hourly190'
     else:
         controller = CalendarMPC
         options = dict(horizon=24, w_track=135, w_term=0.2, margin_max=1.0, w_du=0.5)
-        variant = 'calendar0'
-    torch.set_num_threads(1)
-    env = make_env(args.climate, args.period, central_agent=True)
+    env = make_env(climate, "test", central_agent=True)
     observations, _ = env.reset()
-    agent = controller.from_config(env, args.climate, f'final_{args.climate.lower()}.yaml', **options)
+    agent = controller.from_config(env, climate, f"final_{climate.lower()}.yaml", **options)
     while not env.terminated:
         observations, _, _, _, _ = env.step(agent.predict(observations))
-        if env.time_step % 168 == 0:
-            print(f'{args.climate} {variant}: {env.time_step} hours', flush=True)
-    result = collect(env, args.climate, args.period)
-    report = evaluate(result)
-    out = HERE / 'results' / f'hybrid_{args.climate.lower()}_{args.period}_{variant}'
-    result.to_csv(out / 'timeseries.csv')
-    summary = dict(report['summary'], solver_fallbacks=agent.n_fallbacks)
-    pd.Series(summary).to_csv(out / 'summary.csv', header=['value'])
-    print(out, summary, flush=True)
-
-
-if __name__ == '__main__':
-    main()
+    return collect(env, climate, "test")
