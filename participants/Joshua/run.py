@@ -39,10 +39,17 @@ def main():
     parser.add_argument('--period', choices=['train', 'test'], default='train')
     parser.add_argument('--no-baseline', action='store_true',
                         help='skip the comparison with the baseline (tuned PI, common/tuned_pi.py)')
-    parser.add_argument('--controller', choices=['pi', 'mpc'], default='pi',
-                        help='pi = ControllerTest (controller.py), mpc = CentralMPCController (mpc_controller.py)')
+    parser.add_argument('--controller', choices=['pi', 'mpc', 'rl'], default='pi',
+                        help='pi = ControllerTest (controller.py), mpc = CentralMPCController (mpc_controller.py), '
+                             'rl = RLController (RL_controller.py, trained PPO policy)')
     parser.add_argument('--config', default=None,
                         help='mpc only: YAML in participants/Joshua/configs/; default = final_<climate>.yaml')
+    parser.add_argument('--rl-variant', default=None,
+                        help='rl only: trained run in models/rl/<climate>/<name>/best '
+                             '(default: the final controller, RL_controller.FINAL_RUN: TX factored_v3, '
+                             'VT factored_v2)')
+    parser.add_argument('--rl-model', default=None,
+                        help='rl only: other folder with model.zip + obs_stats.npz + meta.json')
     args = parser.parse_args()
 
     env = make_env(args.climate, args.period, central_agent=True)
@@ -50,6 +57,9 @@ def main():
         from mpc_controller import CentralMPCController  # needs cvxpy
         args.config = args.config or f'final_{args.climate.lower()}.yaml'
         agent = CentralMPCController.from_config(env, args.climate, args.config)
+    elif args.controller == 'rl':
+        from RL_controller import RLController  # needs stable-baselines3
+        agent = RLController(env, args.climate, args.rl_model, variant=args.rl_variant)
     else:
         agent = ControllerTest(env)
 
@@ -66,6 +76,8 @@ def main():
     suffix = '' if args.controller == 'pi' else f'_{args.controller}'
     if args.controller == 'mpc' and args.config:
         suffix += f'_{Path(args.config).stem}'
+    if args.controller == 'rl':
+        suffix += f'_{agent.run_name}'
     out_dir = HERE / 'results' / f'{args.climate.lower()}_{args.period}{suffix}'
     result.to_csv(out_dir / 'timeseries.csv')
     report['daily'].to_csv(out_dir / 'daily.csv', index=False)

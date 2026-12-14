@@ -1,0 +1,28 @@
+,value
+climate,VT
+period,test
+season,heating
+time_steps,672
+buildings,25
+nmbe_pct,22.72212325187207
+cvrmse_pct,43.282361332322694
+comfort_band_c,20-24
+discomfort_mean_Kh,158.35727
+discomfort_median_Kh,148.30246
+exceedance_hours_total,5672.0
+exceedance_pct_portfolio,33.76190476190476
+energy_kwh,55378.633
+peak_kw,202.0982
+peak_time,2018-02-03 08:00:00
+daily_nmbe_median_pct,22.16977612137012
+daily_cvrmse_median_pct,42.72465460589382
+peak_to_valley_median,3.609531
+load_factor_mean,0.6698909
+ramping_mean_kw,278.52243
+baseline_energy_kwh,65391.2336260383
+energy_change_pct,-15.311839612628685
+baseline_peak_kw,220.61968869999998
+baseline_peak_time,2018-02-03 09:00:00
+baseline_peak_to_valley_median,7.631553068389893
+baseline_load_factor_mean,0.6859935918907814
+baseline_ramping_mean_kw,299.6718179119071
