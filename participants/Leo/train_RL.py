@@ -1,7 +1,5 @@
 """Train a centralized SAC battery controller for CE1."""
 
-"""Train a centralized SAC battery controller for CE1."""
-
 import argparse
 import sys
 from pathlib import Path
