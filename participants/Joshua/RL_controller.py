@@ -8,9 +8,9 @@ for the CE1 portfolios). It is trained with PPO on the TRAINING month only (VT J
 re-simulated as often as needed. The test month is used once, for the final evaluation (run.py).
 
 Final controllers (FINAL_RUN), loaded by `run.py --controller rl`:
-  TX  models/rl/tx/factored_v3/best   (stage 3)
-  VT  models/rl/vt/factored_v2/best   (stage 2)
-Both climates are trained with the same three stages in FINAL_STAGES (see "Final training recipe" below);
+  TX  models/rl/tx/factored_lag/best  (stage 4, adaptive comfort weight)
+  VT  models/rl/vt/factored_lag/best  (stage 4, adaptive comfort weight)
+Both climates are trained with the same four stages in FINAL_STAGES (see "Final training recipe" below);
 running this file without --name trains exactly these stages.
 
 Algorithm (variant 'factored')
@@ -73,20 +73,50 @@ July: the policy had memorised the single June sequence it saw ~3000 times)
   All of this is training only: evaluation and run.py use the unchanged environment.
 
 Final training recipe (FINAL_STAGES; each stage ~8 h on a laptop CPU, i7-1255U, 6 envs, ~40 steps/s)
-  stage 1  factored     from scratch, lr 2e-4, heat-pump start point, margin term 0.1 within 0.5 K   ~1.0 M steps
-  stage 2  factored_v2  from stage 1 "last", lr 5e-4, exploration x0.6, margin term 1.0 within 0.5 K ~1.1 M steps
-  stage 3  factored_v3  from stage 2 "last", lr 5e-4 -> 1e-4 (linear), exploration x0.7,
-                        margin term 1.0 within 1.0 K, robust training                                ~1.1 M steps
-  The final controller is the stage whose "best" checkpoint wins the fixed rule on the training month. No
-  checkpoint met the comfort limit, so the fallback (lowest median discomfort) decided:
-    TX  stage 3 (20.9 K h) over stage 2 (23.1 K h)
-    VT  stage 2 (82.4 K h) over stage 3 (92.2 K h; in VT stage 3 lost comfort on January and on its validation week)
+  stage 1  factored      from scratch, lr 2e-4, heat-pump start point, margin term 0.1 within 0.5 K  ~1.0 M steps
+  stage 2  factored_v2   from stage 1 "last", lr 5e-4, exploration x0.6, margin term 1.0 within 0.5 K ~1.1 M steps
+  stage 3  factored_v3   from stage 2 "last", lr 5e-4 -> 1e-4 (linear), exploration x0.7,
+                         margin term 1.0 within 1.0 K, robust training                               ~1.1 M steps
+  stage 4  factored_lag  from the "best" checkpoint of the winner of stages 1-3 (TX stage 3, VT stage 2),
+                         lr 3e-4 -> 1e-4, margin term 0.1 within 0.5 K, robust training,
+                         adaptive comfort weight (below)                                             ~1.1 M steps
+  The final controller is the stage whose "best" checkpoint wins the fixed rule on the training month:
+    stages 1-3 never met the comfort limit, so the fallback (lowest median discomfort) ranked them:
+      TX  stage 3 (20.9 K h) over stage 2 (23.1 K h)
+      VT  stage 2 (82.4 K h) over stage 3 (92.2 K h; in VT stage 3 lost comfort on January and its validation week)
+    TX  stage 4 meets the limit (June median 4.4 K h, CV-RMSE 20.3 %), so it is the final TX controller.
+        July (run once): CV-RMSE 29.9 %, median 23.9 K h (stage 3: 28.6 %, 72.0 K h).
+    VT  stage 4's best checkpoint met the scaled limit on its validation week (3.41 <= 3.5 K h), but not on
+        January (22.9 K h, of which ~8.5 K h fall in the warm-up); no stage meets the month limit, so the
+        fallback decides: stage 4 (22.9 K h) over stage 2 (82.4 K h). January CV-RMSE 48.2 % (stage 2: 35.5 %).
+        Note: the validation week has no warm-up, but its limit is scaled from the month limit (which includes the
+        warm-up), so in VT it is more lenient than the month limit.
+  The best of stages 1-3 (TX stage 3, VT stage 2) stays the reference for "the MPC's reward weights, no comfort
+  constraint" in the README.
   Retraining gives a similar, not an identical policy (parallel workers, wall-clock limit).
 
+Adaptive comfort weight (stage 4; --comfort-lagrange for custom runs)
+  Stages 1-3 miss the comfort limit because comfort is a small part of each house's reward next to the shared
+  tracking term (about 4 % in TX), so the policy trades comfort for tracking. This turns comfort into a
+  constraint per house, like the MPC's selection rule ("best tracking with acceptable comfort"):
+    reward of house i      r_i = (R_i - lambda_i * kappa * v_i) / (1 + lambda_i)
+                           R_i = the normal per-house reward, v_i = K outside the band, kappa = 10 (0.1 K -> 1)
+    after every rollout    lambda_i += eta * clip(d_i / budget - 1, -1, 5),  clipped to [0, lambda_max]
+                           d_i = house i's mean v_i per hour in the rollout (warm-up hours excluded)
+  lambda_i rises while house i is above its budget and falls slowly once it is below; dividing by 1 + lambda_i
+  keeps the reward scale bounded. The budget is per house and per 30 days after the warm-up (COMFORT_BUDGET_KH):
+  the monthly limit minus the median warm-up discomfort of the training month, halved as a safety margin for
+  the test month (TX (5 - 2.5) / 2 = 1.25 K h, VT (15 - 8.5) / 2 = 3.25 K h). The warm-up hours (actions
+  ignored by CityLearn) carry no comfort cost. lambda is logged (lagrange/* in progress.csv, eval_log.csv)
+  and saved with the model; progress.csv also logs the reward parts (reward/*). In TX, lambda rose to the cap
+  of 20 for 22 of 25 houses within ~6 h; the validation-week median then met the limit. In VT the validation
+  week met it after 3.5 h (lambda 10.5), at a high tracking cost (January CV-RMSE 35.5 -> 48.2 %).
+
 Use (from the repo root, conda env "citylearn")
-    python participants/Joshua/RL_controller.py --climate TX               # trains the missing stages (3 x 8 h)
-    python participants/Joshua/RL_controller.py --climate TX --stage 2     # one stage only
+    python participants/Joshua/RL_controller.py --climate TX               # trains the missing stages (4 x 8 h)
+    python participants/Joshua/RL_controller.py --climate TX --stage 4     # one stage only
     python participants/Joshua/RL_controller.py --climate TX --smoke       # ~5-10 min pipeline check (stage 1)
+    python participants/Joshua/RL_controller.py --climate TX --stage 4 --smoke   # pipeline check of stage 4
     python participants/Joshua/run.py --climate TX --period test --controller rl     # final policy, test month
   Custom experiments need their own output folder (--name) and accept all options of --help, e.g.
     python participants/Joshua/RL_controller.py --climate TX --name my_run --init-from factored_v3 --hours 4 \
@@ -159,7 +189,8 @@ VARIANTS = {
 ROBUST_AUGMENT = dict(window_days=7, ref_scale=0.15, fc_noise=True)
 ROBUST_VAL_DAYS = 7
 
-# Final training recipe: three stages, each continuing from the previous stage's "last" checkpoint.
+# Final training recipe: four stages. Stages 2 and 3 continue from the previous stage's "last" checkpoint; stage 4
+# continues from the "best" checkpoint of the stage that won the selection rule among stages 1-3 (per climate).
 # Settings not listed are the 'factored' defaults above (REWARD_DEFAULTS, VARIANTS['factored']).
 FINAL_STAGES = [
     dict(name='factored'),                                              # from scratch
@@ -167,12 +198,21 @@ FINAL_STAGES = [
          reward_kwargs=dict(w_margin=1.0)),
     dict(name='factored_v3', init_from='factored_v2', lr=5e-4, lr_end=1e-4, std_scale=0.7,
          reward_kwargs=dict(w_margin=1.0, margin=1.0), robust=True),
+    # adaptive comfort weight per house (LAGRANGE_DEFAULTS, COMFORT_BUDGET_KH), margin term back to the default
+    dict(name='factored_lag', init_from={'TX': 'factored_v3/best', 'VT': 'factored_v2/best'},
+         lr=3e-4, lr_end=1e-4, robust=True, lagrange=True),
 ]
 # The policy run.py uses by default (models/rl/<climate>/<FINAL_RUN>/best): the stage whose "best" checkpoint wins
-# the fixed selection rule on the training month (no stage met the comfort limit -> lowest median discomfort):
-#   TX  stage 3 20.9 K h  <  stage 2 23.1 K h
-#   VT  stage 2 82.4 K h  <  stage 3 92.2 K h
-FINAL_RUN = {'TX': 'factored_v3', 'VT': 'factored_v2'}
+# the fixed selection rule on the training month (lowest CV-RMSE among checkpoints within the comfort limit; if
+# none is within it, lowest median discomfort):
+#   TX  stage 4 meets the limit (4.4 K h <= 5; CV-RMSE 20.3 %), stages 1-3 do not (best: stage 3, 20.9 K h)
+#   VT  no stage meets the limit on January -> lowest median: stage 4 22.9 K h < stage 2 82.4 < stage 3 92.2
+#       (stage 4's best checkpoint met the scaled limit on its validation week: 3.41 <= 3.5 K h)
+FINAL_RUN = {'TX': 'factored_lag', 'VT': 'factored_lag'}
+
+# Adaptive comfort weight (--comfort-lagrange), see the module docstring
+COMFORT_BUDGET_KH = {'TX': 1.25, 'VT': 3.25}   # per house, per 30 days, warm-up hours excluded [K h]
+LAGRANGE_DEFAULTS = dict(lr=0.05, lam_init=0.5, lam_max=20.0, cost_scale=10.0, err_clip=5.0)
 
 
 # ======================================================================================
@@ -218,6 +258,11 @@ class Features:
             + 3 * len(WEATHER_FEATURE_LEADS)
         self.prev_action = np.zeros(self.n_actions)
         self._cache = None
+        # CityLearn's LSTM warm-up: actions are ignored in the first hours of every episode (as in the MPC)
+        self.warmup_steps = max(int(getattr(getattr(b, 'dynamics', None), 'lookback', 0) or 0)
+                                for b in self.buildings) + 2
+        self.last_v = np.zeros(self.N)       # K outside the band per house, hour just simulated (set by reward)
+        self.in_warmup = True                # was that hour in the warm-up?
         # training-only augmentation (set by CE1GymEnv before reset; off for evaluation and run.py)
         self.ref_factor = 1.0        # reference scaled by this factor in observation AND reward
         self.noise_rng = None        # np.random.Generator -> noise on the weather forecasts in the observation
@@ -304,6 +349,7 @@ class Features:
         e = (y - float(self._ref[t])) / self.r_scale
         T = np.array([float(b.indoor_dry_bulb_temperature[-1]) for b in self.buildings])
         v = np.clip(self.t_min - T, 0.0, None) + np.clip(T - self.t_max, 0.0, None)
+        self.last_v, self.in_warmup = v, t < self.warmup_steps
         m = (np.clip(self.t_min + w['margin'] - T, 0.0, w['margin'])
              + np.clip(T - (self.t_max - w['margin']), 0.0, w['margin']))
         throughput = np.bincount(self.owner, weights=np.abs(env_action) * self.action_cap, minlength=self.N)
@@ -320,7 +366,9 @@ class Features:
 
 class CE1GymEnv(gym.Env):
     """Central CityLearn env (one CE1 month) with the observation, action and reward of `Features`.
-    The scalar reward is the total; info['reward_vec'] holds the per-house rewards (variant 'factored').
+    The scalar reward is the total; info['reward_vec'] holds the per-house rewards (variant 'factored'),
+    info['discomfort_vec'] the K outside the band per house and info['warmup'] whether the hour was in
+    CityLearn's warm-up (both for the adaptive comfort weight).
 
     augment (training only, all optional):
       window_days  episode = this many days starting at midnight of a random day (0: whole training days)
@@ -364,7 +412,8 @@ class CE1GymEnv(gym.Env):
         env_action = self.features.to_env_action(action)
         self.cl_env.step([env_action.tolist()])
         reward, parts, per_house = self.features.reward(env_action)
-        info = dict(parts, reward_vec=per_house.astype(np.float32))
+        info = dict(parts, reward_vec=per_house.astype(np.float32),
+                    discomfort_vec=self.features.last_v.astype(np.float32), warmup=bool(self.features.in_warmup))
         return self.features.observation(), reward, bool(self.cl_env.terminated), False, info
 
 
@@ -483,7 +532,24 @@ class FactoredPPO(PPO):
     """PPO with per-house rewards (info['reward_vec']), per-house advantages and per-house clipping.
 
     Rewards are scaled by a running std of the per-house discounted return (like VecNormalize's
-    norm_reward, which only sees the scalar reward)."""
+    norm_reward, which only sees the scalar reward).
+
+    Optional adaptive comfort weight per house (enable_comfort_lagrange, see the module docstring): lambda_i
+    is updated after every rollout from house i's discomfort in that rollout and saved with the model."""
+
+    lag: Optional[Dict[str, float]] = None       # settings of the adaptive comfort weight (None: off)
+    lag_lambda: Optional[np.ndarray] = None      # current lambda per house
+
+    def enable_comfort_lagrange(self, n_houses: int, budget_per_hour: float, lr: float, lam_init: float,
+                                lam_max: float, cost_scale: float, err_clip: float) -> None:
+        """Switch the adaptive comfort weight on. Keeps the lambdas of a model that already used it."""
+        if self.lag is None:
+            # new reward definition: restart the reward scaling instead of using the old return statistics
+            self.ret_rms = RunningMeanStd(shape=())
+        self.lag = dict(budget=float(budget_per_hour), lr=float(lr), lam_max=float(lam_max),
+                        cost_scale=float(cost_scale), err_clip=float(err_clip))
+        if self.lag_lambda is None or len(self.lag_lambda) != n_houses:
+            self.lag_lambda = np.full(n_houses, float(lam_init))
 
     def _setup_model(self) -> None:
         super()._setup_model()
@@ -513,6 +579,9 @@ class FactoredPPO(PPO):
             self.policy.reset_noise(env.num_envs)
         callback.on_rollout_start()
         n_steps = 0
+        lag = self.lag
+        v_sum, n_live = np.zeros(self.policy.n_values), 0          # discomfort outside the warm-up
+        part_sum, n_parts = defaultdict(float), 0                  # reward parts (district totals) for the log
         while n_steps < n_rollout_steps:
             if self.use_sde and self.sde_sample_freq > 0 and n_steps % self.sde_sample_freq == 0:
                 self.policy.reset_noise(env.num_envs)
@@ -527,10 +596,34 @@ class FactoredPPO(PPO):
                 return False
             self._update_info_buffer(infos, dones)
             n_steps += 1
-            r = self._scale_rewards(np.stack([info['reward_vec'] for info in infos]), dones)
+            rv = np.stack([info['reward_vec'] for info in infos])               # (envs, houses)
+            for info in infos:
+                for k in ('track', 'comfort', 'margin', 'battery'):
+                    part_sum[k] += float(info.get(k, 0.0))
+            n_parts += len(infos)
+            if lag is not None:
+                live = ~np.array([bool(info.get('warmup', False)) for info in infos])
+                v = np.stack([info['discomfort_vec'] for info in infos]) * live[:, None]   # no cost in warm-up
+                v_sum += v.sum(axis=0)
+                n_live += int(live.sum())
+                lam = self.lag_lambda
+                rv = (rv - lam * lag['cost_scale'] * v) / (1.0 + lam)
+            r = self._scale_rewards(rv, dones)
             rollout_buffer.add(self._last_obs, actions, r, self._last_episode_starts, values, logp)
             self._last_obs = new_obs
             self._last_episode_starts = dones
+        for k, s in part_sum.items():
+            self.logger.record(f'reward/{k}', s / max(n_parts, 1))
+        if lag is not None and n_live > 0:
+            # dual update: raise lambda_i while house i is above its budget, lower it slowly below
+            ratio = v_sum / n_live / lag['budget']
+            err = np.clip(ratio - 1.0, -1.0, lag['err_clip'])
+            self.lag_lambda = np.clip(self.lag_lambda + lag['lr'] * err, 0.0, lag['lam_max'])
+            self.logger.record('lagrange/lambda_median', float(np.median(self.lag_lambda)))
+            self.logger.record('lagrange/lambda_max', float(np.max(self.lag_lambda)))
+            self.logger.record('lagrange/discomfort_x_budget_median', float(np.median(ratio)))
+            self.logger.record('lagrange/discomfort_x_budget_max', float(np.max(ratio)))
+            self.logger.record('lagrange/houses_over_budget', int(np.sum(ratio > 1.0)))
         with torch.no_grad():
             last_values = self.policy.predict_values(obs_as_tensor(new_obs, self.device))
         rollout_buffer.compute_returns_and_advantage(last_values, dones)
@@ -714,7 +807,11 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
           smoke: bool = False, resume: bool = False, sde: bool = True, hp_init: bool = True,
           name: Optional[str] = None, init_from: Optional[str] = None, lr: Optional[float] = None,
           std_scale: float = 1.0, reward_kwargs: Optional[Dict[str, float]] = None,
-          lr_end: Optional[float] = None, augment: Optional[Dict[str, Any]] = None, val_days: int = 0):
+          lr_end: Optional[float] = None, augment: Optional[Dict[str, Any]] = None, val_days: int = 0,
+          lagrange: Optional[Dict[str, float]] = None):
+    """One training run. init_from: run name (its "last" checkpoint) or a checkpoint folder below
+    models/rl/<climate>/, e.g. "factored_v3/best". lagrange: settings of the adaptive comfort weight
+    (keys of LAGRANGE_DEFAULTS + budget_kh), None = off."""
     from stable_baselines3.common.callbacks import BaseCallback
     from stable_baselines3.common.logger import configure
     from stable_baselines3.common.utils import get_schedule_fn
@@ -760,7 +857,12 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
     fns = [partial(_make_train_env, climate, reward_kwargs, augment, seed + 1000 * (k + 1)) for k in range(n_envs)]
     venv = VecMonitor(SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns))
     algo_cls = FactoredPPO if spec['algo'] == 'factored' else PPO
-    src = out / 'last' if resume else (RL_DIR / climate.lower() / init_from / 'last' if init_from else None)
+    src = None
+    if resume:
+        src = out / 'last'
+    elif init_from:
+        base = RL_DIR / climate.lower() / init_from
+        src = base if (base / 'model.zip').exists() else base / 'last'
     if src is not None:
         src_meta = json.loads((src / 'meta.json').read_text()) if (src / 'meta.json').exists() else {}
         algo_cls = FactoredPPO if src_meta.get('algo') == 'factored' else PPO
@@ -793,6 +895,15 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
         with torch.no_grad():
             model.policy.log_std.add_(float(np.log(std_scale)))
         print(f'Exploration noise scaled by {std_scale}.')
+    if lagrange:
+        if not isinstance(model, FactoredPPO):
+            raise ValueError('--comfort-lagrange needs the factored variant (per-house rewards).')
+        budget_per_hour = float(lagrange['budget_kh']) / (30 * 24)
+        model.enable_comfort_lagrange(len(probe.buildings), budget_per_hour, lagrange['lr'], lagrange['lam_init'],
+                                      lagrange['lam_max'], lagrange['cost_scale'], lagrange['err_clip'])
+        print(f'Adaptive comfort weight: budget {lagrange["budget_kh"]} K h per house and 30 days (warm-up '
+              f'excluded), lambda median {float(np.median(model.lag_lambda)):.2f} '
+              f'(max {lagrange["lam_max"]}, step {lagrange["lr"]}).')
     model.set_logger(configure(str(out / 'logs'), ['stdout', 'csv']))
     deadline = None if hours is None else time.time() + 3600.0 * hours
     log_path = out / 'eval_log.csv'
@@ -801,7 +912,8 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
                     learning_rate=model.learning_rate, lr_end=lr_end, std_scale=std_scale,
                     ppo={k: v for k, v in ppo_kwargs.items() if k != 'policy_kwargs'},
                     log_std_init=ppo_kwargs['policy_kwargs']['log_std_init'],
-                    reward={**REWARD_DEFAULTS, **reward_kwargs}, augment=augment, val_days=val_days, seed=seed)
+                    reward={**REWARD_DEFAULTS, **reward_kwargs}, augment=augment, val_days=val_days, seed=seed,
+                    lagrange=lagrange)
 
     class TrainCallback(BaseCallback):
         def __init__(self):
@@ -856,6 +968,9 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
                            val_discomfort_median_Kh=vsum['discomfort_median_Kh'],
                            val_discomfort_mean_Kh=vsum['discomfort_mean_Kh'],
                            val_exceedance_pct=vsum['exceedance_pct_portfolio'])
+            lam = getattr(self.model, 'lag_lambda', None) if getattr(self.model, 'lag', None) else None
+            if lam is not None:
+                row.update(lambda_median=float(np.median(lam)), lambda_max=float(np.max(lam)))
             row['score'] = score
             new = not log_path.exists()
             with log_path.open('a') as f:
@@ -863,6 +978,8 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
                     f.write(','.join(row) + '\n')
                 f.write(','.join(str(v) for v in row.values()) + '\n')
             meta = dict(climate=climate, **row, **settings)
+            if lam is not None:
+                meta['lagrange_lambda'] = [round(float(x), 4) for x in lam]     # per house, building order
             _save_checkpoint(out / 'last', self.model, vn, meta)
             if score < self.best:
                 self.best = score
@@ -871,6 +988,8 @@ def train(climate: str, variant: str, hours: float, timesteps: int, n_envs: int,
                 shutil.copytree(out / 'last', out / 'best')
             val = (f' || validation week: CV-RMSE {row["val_cvrmse_pct"]:.1f} % | '
                    f'median {float(row["val_discomfort_median_Kh"]):.1f} K h' if vsum is not None else '')
+            if lam is not None:
+                val += f' || lambda median {row["lambda_median"]:.2f}, max {row["lambda_max"]:.2f}'
             print(f'[eval] {self.num_timesteps} steps | month: CV-RMSE {row["cvrmse_pct"]:.1f} % | '
                   f'NMBE {row["nmbe_pct"]:.1f} % | median {float(row["discomfort_median_Kh"]):.1f} K h{val} | '
                   f'score {score:.1f} (best {self.best:.1f}) | {row["steps_per_s"]} steps/s')
@@ -904,18 +1023,24 @@ def train_final(climate: str, stage: Optional[int], hours: float, timesteps: int
     for k in numbers:
         st = FINAL_STAGES[k - 1]
         name, src = st['name'], st.get('init_from')
+        if isinstance(src, dict):                 # stage 4: source depends on the climate
+            src = src[climate]
         if not smoke and (RL_DIR / climate.lower() / name / 'best' / 'model.zip').exists():
             print(f'Stage {k} ({name}) already trained: skipped (delete models/rl/{climate.lower()}/{name} '
                   f'to retrain it).')
             continue
-        if src and not (RL_DIR / climate.lower() / src / 'last' / 'model.zip').exists():
-            raise SystemExit(f'Stage {k} ({name}) starts from stage {k - 1} ({src}): train that first.')
+        if src:
+            base = RL_DIR / climate.lower() / src
+            if not ((base / 'model.zip').exists() or (base / 'last' / 'model.zip').exists()):
+                raise SystemExit(f'Stage {k} ({name}) starts from {src}: train that first.')
         print(f'=== Final recipe, stage {k}/{len(FINAL_STAGES)}: {name}' + (f' (from {src})' if src else ''))
         robust = st.get('robust', False)
+        lagrange = dict(LAGRANGE_DEFAULTS, budget_kh=COMFORT_BUDGET_KH[climate]) if st.get('lagrange') else None
         train(climate, 'factored', hours, timesteps, n_envs, eval_every, seed, smoke=smoke, name=name,
               init_from=src, lr=st.get('lr'), std_scale=st.get('std_scale', 1.0),
               reward_kwargs=st.get('reward_kwargs'), lr_end=st.get('lr_end'),
-              augment=dict(ROBUST_AUGMENT) if robust else None, val_days=ROBUST_VAL_DAYS if robust else 0)
+              augment=dict(ROBUST_AUGMENT) if robust else None, val_days=ROBUST_VAL_DAYS if robust else 0,
+              lagrange=lagrange)
 
 
 def main(argv=None):
@@ -939,7 +1064,8 @@ def main(argv=None):
                         'central: the first plain-PPO version')
     c.add_argument('--resume', action='store_true', help='continue from models/rl/<climate>/<name>/last')
     c.add_argument('--init-from', default=None,
-                   help='start from models/rl/<climate>/<INIT_FROM>/last, write to --name (keeps the source run)')
+                   help='start from models/rl/<climate>/<INIT_FROM>/last, or from a checkpoint folder such as '
+                        'factored_v3/best; writes to --name (keeps the source run)')
     c.add_argument('--lr', type=float, default=None, help='learning rate (default: variant setting)')
     c.add_argument('--lr-end', type=float, default=None,
                    help='decrease the learning rate linearly to this value over --hours (default: constant)')
@@ -957,6 +1083,19 @@ def main(argv=None):
                    help='hold out the last N days of the training month for model selection')
     g.add_argument('--ref-scale', type=float, default=None, help='reference x U(1-s, 1+s) per episode')
     g.add_argument('--fc-noise', action='store_true', help='noise on the weather forecasts in the observation')
+    L = p.add_argument_group('adaptive comfort weight (custom runs, factored variant)')
+    L.add_argument('--comfort-lagrange', action='store_true',
+                   help='per-house comfort weight lambda_i that rises until the house meets its comfort budget')
+    L.add_argument('--comfort-budget', type=float, default=None,
+                   help='K h per house and 30 days, warm-up excluded (default TX '
+                        f'{COMFORT_BUDGET_KH["TX"]}, VT {COMFORT_BUDGET_KH["VT"]})')
+    L.add_argument('--lambda-lr', type=float, default=None,
+                   help=f'lambda step per rollout (default {LAGRANGE_DEFAULTS["lr"]})')
+    L.add_argument('--lambda-init', type=float, default=None,
+                   help=f'start value of lambda (default {LAGRANGE_DEFAULTS["lam_init"]}; '
+                        'a model that already used it keeps its lambdas)')
+    L.add_argument('--lambda-max', type=float, default=None,
+                   help=f'upper limit of lambda (default {LAGRANGE_DEFAULTS["lam_max"]})')
     a = p.parse_args(argv)
     torch.set_num_threads(2)
 
@@ -966,7 +1105,10 @@ def main(argv=None):
         ('--w-margin', a.w_margin, None), ('--margin', a.margin, None), ('--no-sde', a.no_sde, False),
         ('--no-hp-init', a.no_hp_init, False), ('--robust', a.robust, False),
         ('--window-days', a.window_days, None), ('--val-days', a.val_days, None),
-        ('--ref-scale', a.ref_scale, None), ('--fc-noise', a.fc_noise, False)) if val != default]
+        ('--ref-scale', a.ref_scale, None), ('--fc-noise', a.fc_noise, False),
+        ('--comfort-lagrange', a.comfort_lagrange, False), ('--comfort-budget', a.comfort_budget, None),
+        ('--lambda-lr', a.lambda_lr, None), ('--lambda-init', a.lambda_init, None),
+        ('--lambda-max', a.lambda_max, None)) if val != default]
     if a.name is None:
         if custom_given:
             p.error(f'{", ".join(custom_given)} only for custom runs: add --name <folder> '
@@ -985,10 +1127,19 @@ def main(argv=None):
                                      ref_scale=pick(a.ref_scale, ROBUST_AUGMENT['ref_scale']),
                                      fc_noise=(a.fc_noise or a.robust) or None).items() if v}
     val_days = pick(a.val_days, ROBUST_VAL_DAYS) or 0
+    lagrange = None
+    if a.comfort_lagrange:
+        lagrange = dict(LAGRANGE_DEFAULTS, budget_kh=a.comfort_budget if a.comfort_budget is not None
+                        else COMFORT_BUDGET_KH[a.climate])
+        for key, value in (('lr', a.lambda_lr), ('lam_init', a.lambda_init), ('lam_max', a.lambda_max)):
+            if value is not None:
+                lagrange[key] = value
+    elif any(v is not None for v in (a.comfort_budget, a.lambda_lr, a.lambda_init, a.lambda_max)):
+        p.error('--comfort-budget / --lambda-* need --comfort-lagrange')
     train(a.climate, a.variant, a.hours, a.timesteps, a.n_envs, a.eval_every, a.seed, a.smoke, a.resume,
           sde=not a.no_sde, hp_init=not a.no_hp_init, name=a.name, init_from=a.init_from, lr=a.lr,
           std_scale=a.std_scale, reward_kwargs=reward_kwargs, lr_end=a.lr_end, augment=augment,
-          val_days=val_days)
+          val_days=val_days, lagrange=lagrange)
 
 
 if __name__ == '__main__':

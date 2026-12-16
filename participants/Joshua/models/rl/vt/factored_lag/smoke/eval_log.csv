@@ -1,0 +1,2 @@
+timesteps,hours,steps_per_s,nmbe_pct,cvrmse_pct,discomfort_median_Kh,discomfort_mean_Kh,exceedance_pct,val_nmbe_pct,val_cvrmse_pct,val_discomfort_median_Kh,val_discomfort_mean_Kh,val_exceedance_pct,lambda_median,lambda_max,score
+2040968,0.027,20.6,24.083994129334954,35.364366816327674,85.09876,97.79936,21.607526881720432,26.531897309776383,40.60067368844444,12.984634,15.61714,18.357142857142858,1.0,1.0,1012.9846343994141

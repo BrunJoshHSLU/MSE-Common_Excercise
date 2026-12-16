@@ -46,8 +46,8 @@ def main():
                         help='mpc only: YAML in participants/Joshua/configs/; default = final_<climate>.yaml')
     parser.add_argument('--rl-variant', default=None,
                         help='rl only: trained run in models/rl/<climate>/<name>/best '
-                             '(default: the final controller, RL_controller.FINAL_RUN: TX factored_v3, '
-                             'VT factored_v2)')
+                             '(default: the final controller, RL_controller.FINAL_RUN: TX factored_lag, '
+                             'VT factored_lag)')
     parser.add_argument('--rl-model', default=None,
                         help='rl only: other folder with model.zip + obs_stats.npz + meta.json')
     args = parser.parse_args()
