@@ -62,12 +62,14 @@ class BatteryRLEnv(gym.Env):
         climate="VT",
         period="train",
         reward_scale_kw=100.0,
+        reference_horizon=24,
     ):
         super().__init__()
 
         self.climate = climate.upper()
         self.period = period.lower()
         self.reward_scale_kw = float(reward_scale_kw)
+        self.reference_horizon = int(reference_horizon)
 
         self.env = make_env(
             self.climate,
@@ -100,13 +102,17 @@ class BatteryRLEnv(gym.Env):
 
         # Observations:
         # 25 battery SOC values
-        # 1 recent portfolio load
-        # 1 reference value
+        # 1 previous portfolio load
+        # 24 reference values (current hour + next 23 hours)
         # 2 hour-of-day indicators
         self.observation_space = spaces.Box(
             low=-1.0e6,
             high=1.0e6,
-            shape=(self.number_of_buildings + 4,),
+            shape=(
+                self.number_of_buildings
+                + self.reference_horizon
+                + 3,
+            ),
             dtype=np.float32,
         )
 
@@ -129,30 +135,66 @@ class BatteryRLEnv(gym.Env):
                     float(storage.soc[t])
                 )
 
-        # Only use a completed historical load value.
+        # Previous portfolio demand excluding electrical battery operation.
+        # Only completed historical data are used.
         previous_load = 0.0
 
         if t > 0:
             previous_load = sum(
                 float(building.net_electricity_consumption[t - 1])
+                - (
+                    float(
+                        building.electrical_storage.electricity_consumption[t - 1]
+                    )
+                    if building.electrical_storage is not None
+                    else 0.0
+                )
                 for building in self.env.buildings
             )
 
-        reference_index = min(t, len(self.reference) - 1)
-        reference_kw = float(self.reference[reference_index])
+        # Reference trajectory for the next 24 hours.
+        reference_end = min(
+            t + self.reference_horizon,
+            len(self.reference),
+        )
+
+        reference_forecast = np.asarray(
+            self.reference[t:reference_end],
+            dtype=float,
+        )
+
+        # Near the end of the episode, repeat the final
+        # available reference value to maintain 24 inputs.
+        if len(reference_forecast) < self.reference_horizon:
+            reference_forecast = np.pad(
+                reference_forecast,
+                (
+                    0,
+                    self.reference_horizon - len(reference_forecast),
+                ),
+                mode="edge",
+            )
 
         hour = t % 24
 
         observation = np.array(
             soc_values
+            + [previous_load / self.reward_scale_kw]
+            + (reference_forecast / self.reward_scale_kw).tolist()
             + [
-                previous_load / self.reward_scale_kw,
-                reference_kw / self.reward_scale_kw,
                 np.sin(2.0 * np.pi * hour / 24.0),
                 np.cos(2.0 * np.pi * hour / 24.0),
             ],
             dtype=np.float32,
         )
+
+        if t % 24 == 0:
+            print(
+                "SOC min:", float(np.min(soc_values)),
+                "SOC max:", float(np.max(soc_values)),
+                "Previous load without battery:", previous_load,
+                "Reference:", float(reference_forecast[0]),
+            )        
 
         return observation
 
@@ -173,7 +215,34 @@ class BatteryRLEnv(gym.Env):
 
         t = int(self.env.time_step)
 
-        self.controller.set_battery_actions(action)
+        # Limit RL battery actions using available SOC.
+        # Positive = charging, negative = discharging.
+        feasible_actions = np.asarray(action, dtype=float).copy()
+
+        for i, building in enumerate(self.env.buildings):
+            storage = building.electrical_storage
+
+            if storage is None:
+                feasible_actions[i] = 0.0
+                continue
+
+            soc = float(storage.soc[t])
+
+            # Prevent charging a full battery.
+            if feasible_actions[i] > 0.0:
+                feasible_actions[i] = min(
+                    feasible_actions[i],
+                    max(0.0, 1.0 - soc),
+                )
+
+            # Prevent discharging an empty battery.
+            elif feasible_actions[i] < 0.0:
+                feasible_actions[i] = max(
+                    feasible_actions[i],
+                    -max(0.0, soc),
+                )
+
+        self.controller.set_battery_actions(feasible_actions)
 
         citylearn_actions = self.controller.predict(
             self.observations
@@ -187,11 +256,33 @@ class BatteryRLEnv(gym.Env):
             info,
         ) = self.env.step(citylearn_actions)
 
-        # Evaluate the load produced during the completed step.
-        portfolio_load = sum(
-            float(building.net_electricity_consumption[t])
-            for building in self.env.buildings
-        )
+        if t % 24 == 0:
+            actual_battery_energy = np.array(
+                [
+                    float(
+                        building.electrical_storage.electricity_consumption[t]
+                    )
+                    if building.electrical_storage is not None
+                    else 0.0
+                    for building in self.env.buildings
+                ],
+                dtype=float,
+            )
+
+            print(
+                "Battery step:", t,
+                "Requested sum:", round(float(np.sum(action)), 3),
+                "Actual net kWh:", round(float(np.sum(actual_battery_energy)), 3),
+                "Charging kWh:", round(
+                    float(np.sum(np.maximum(actual_battery_energy, 0.0))), 3
+                ),
+                "Discharging kWh:", round(
+                    float(np.sum(np.minimum(actual_battery_energy, 0.0))), 3
+                ),
+                "Actually active:", int(
+                    np.count_nonzero(np.abs(actual_battery_energy) > 1e-4)
+                ),
+            )
 
         # Match the nonnegative building-load convention
         # used by the shared CE evaluation.
@@ -211,7 +302,7 @@ class BatteryRLEnv(gym.Env):
 
         # Penalize unnecessary battery charging and discharging.
         battery_usage = float(
-            np.mean(np.abs(action))
+            np.mean(np.abs(feasible_actions))
         )
 
         battery_usage_weight = 0.05
