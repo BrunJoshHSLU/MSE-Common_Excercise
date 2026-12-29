@@ -68,7 +68,9 @@ class BatteryRLEnv(gym.Env):
 
         self.climate = climate.upper()
         self.period = period.lower()
-        self.reward_scale_kw = float(reward_scale_kw)
+        self.reward_scale_kw = float(
+            100.0 if self.climate == "VT" else 30.0
+        )
         self.reference_horizon = int(reference_horizon)
 
         self.env = make_env(
@@ -111,7 +113,7 @@ class BatteryRLEnv(gym.Env):
             shape=(
                 self.number_of_buildings
                 + self.reference_horizon
-                + 3,
+                + 4,
             ),
             dtype=np.float32,
         )
@@ -152,6 +154,12 @@ class BatteryRLEnv(gym.Env):
                 for building in self.env.buildings
             )
 
+        previous_error = 0.0
+
+        if t > 0:
+            previous_error = (
+                previous_load - float(self.reference[t - 1])
+            )
         # Reference trajectory for the next 24 hours.
         reference_end = min(
             t + self.reference_horizon,
@@ -179,7 +187,10 @@ class BatteryRLEnv(gym.Env):
 
         observation = np.array(
             soc_values
-            + [previous_load / self.reward_scale_kw]
+            + [
+                previous_load / self.reward_scale_kw,
+                previous_error / self.reward_scale_kw,
+            ]
             + (reference_forecast / self.reward_scale_kw).tolist()
             + [
                 np.sin(2.0 * np.pi * hour / 24.0),
@@ -228,14 +239,12 @@ class BatteryRLEnv(gym.Env):
 
             soc = float(storage.soc[t])
 
-            # Prevent charging a full battery.
             if feasible_actions[i] > 0.0:
                 feasible_actions[i] = min(
                     feasible_actions[i],
                     max(0.0, 1.0 - soc),
                 )
 
-            # Prevent discharging an empty battery.
             elif feasible_actions[i] < 0.0:
                 feasible_actions[i] = max(
                     feasible_actions[i],
@@ -305,7 +314,7 @@ class BatteryRLEnv(gym.Env):
             np.mean(np.abs(feasible_actions))
         )
 
-        battery_usage_weight = 0.05
+        battery_usage_weight = 0.01
 
         reward = -float(
             tracking_error ** 2
